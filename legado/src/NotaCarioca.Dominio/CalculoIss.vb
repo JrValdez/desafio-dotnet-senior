@@ -13,8 +13,10 @@ Public Class CalculoIss
             Return 0D
         End If
 
-        Dim valor As Double = CDbl(baseCalculo) * CDbl(aliquota)
-        Return CDec(Math.Round(valor, 2))
+        ' CH-01: Decimal (base 10, exato para dinheiro) e meio centavo para longe do zero,
+        ' a mesma regra do ROUND do Oracle. Antes: Double (0,03 nao e exato em binario) e
+        ' Math.Round padrao (ToEven, arredondamento bancario) -> 37,035 virava 37,03.
+        Return Math.Round(baseCalculo * aliquota, 2, MidpointRounding.AwayFromZero)
     End Function
 
     Public Shared Function AliquotaEfetiva(ByVal aliquotaItem As Decimal, ByVal regime As String) As Decimal
