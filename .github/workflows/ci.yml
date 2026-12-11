@@ -6,8 +6,11 @@ on:
   pull_request:
 
 jobs:
-  build:
+  # Build net48 + net8.0 e toda a suite em net8.0, incluindo integracao contra Oracle real
+  # (Testcontainers sobe gvenzl/oracle-free e aplica db/ + db/migrations).
+  linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -15,5 +18,22 @@ jobs:
           dotnet-version: 8.0.x
       - name: Build (net48 + net8.0)
         run: dotnet build legado/NotaCarioca.sln -c Release
-      - name: Testes unitarios (net8.0)
-        run: dotnet test legado/tests/NotaCarioca.Testes -c Release -f net8.0 --no-build
+      - name: Testes unitarios + integracao (net8.0, Oracle via Testcontainers)
+        env:
+          TZ: America/Sao_Paulo
+        run: dotnet test legado/NotaCarioca.sln -c Release -f net8.0 --no-build --logger "console;verbosity=normal"
+
+  # Producao roda .NET Framework 4.8: a suite unitaria tambem roda em net48 de verdade.
+  # Integracao fica no job linux (runner Windows nao executa container Linux do Oracle).
+  windows-net48:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build (net48 + net8.0)
+        run: dotnet build legado/NotaCarioca.sln -c Release
+      - name: Testes unitarios (net48)
+        run: dotnet test legado/tests/NotaCarioca.Testes -c Release -f net48 --no-build --logger "console;verbosity=normal"
