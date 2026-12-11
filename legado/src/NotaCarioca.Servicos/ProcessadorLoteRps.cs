@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Text;
 using System.Threading;
 using System.Xml;
 using NotaCarioca.Dados;
@@ -22,17 +23,39 @@ namespace NotaCarioca.Servicos
         private GuiaRepositorio _guias = new GuiaRepositorio();
         private ContribuinteRepositorio _contribuintes = new ContribuinteRepositorio();
 
+        // CH-03: lote com QTD_RPS >= limiar e "grande": no maximo um por vez em cada processo (o
+        // lote inteiro fica em memoria: XML + DOM). Os demais continuam em paralelo, sem limite.
+        private static readonly SemaphoreSlim FilaLotesGrandes = new SemaphoreSlim(1, 1);
+        // CH-03: intervalo do batimento enquanto o lote e processado (bem abaixo de _minutosPreso).
+        private static readonly TimeSpan IntervaloBatimento = TimeSpan.FromSeconds(60);
+
+        private readonly int _limiarLoteGrande = Config("NFSE_LOTE_GRANDE_RPS", 10000);
+        private readonly int _minutosPreso = Config("NFSE_LOTE_PRESO_MINUTOS", 10);
+        private readonly int _horasIdadeMaxima = Config("NFSE_LOTE_PRESO_IDADE_MAX_HORAS", 24);
+
+        private static int Config(string variavel, int padrao)
+        {
+            int v;
+            string s = Environment.GetEnvironmentVariable(variavel);
+            return s != null && int.TryParse(s, out v) && v > 0 ? v : padrao;
+        }
+
         // processa os lotes pendentes em paralelo, um thread por lote (vazao no fechamento do mes)
         public void ProcessarPendentes()
         {
-            List<string> pendentes = _lotes.ObterPendentes();
+            List<LotePendente> pendentes = _lotes.ObterPendentes(_minutosPreso, _horasIdadeMaxima);
             if (pendentes.Count == 0) return;
 
-            Thread[] threads = new Thread[pendentes.Count];
-            for (int i = 0; i < pendentes.Count; i++)
+            List<Thread> threads = new List<Thread>();
+            foreach (LotePendente pendente in pendentes)
             {
-                string protocolo = pendentes[i];
-                threads[i] = new Thread(delegate ()
+                string protocolo = pendente.Protocolo;
+                bool grande = pendente.QuantidadeRps >= _limiarLoteGrande;
+                // fila dos grandes ocupada neste processo: o lote fica pendente (nao e reivindicado,
+                // outro servidor pode pega-lo) e volta no proximo ciclo do agendador
+                if (grande && !FilaLotesGrandes.Wait(0)) continue;
+
+                Thread th = new Thread(delegate ()
                 {
                     try
                     {
@@ -43,8 +66,13 @@ namespace NotaCarioca.Servicos
                         Console.WriteLine("[{0:HH:mm:ss}] falha no lote {1}: {2}", DateTime.Now, protocolo, ex.Message);
                         try { _lotes.AtualizarSituacao(protocolo, 1); } catch (Exception) { }
                     }
+                    finally
+                    {
+                        if (grande) FilaLotesGrandes.Release();
+                    }
                 });
-                threads[i].Start();
+                th.Start();
+                threads.Add(th);
             }
             foreach (Thread th in threads)
             {
@@ -56,7 +84,8 @@ namespace NotaCarioca.Servicos
         {
             // CH-02: antes, o lote so passava para 2 depois de ler o XML; outro tick que lesse a
             // lista de pendentes nessa janela processava o mesmo lote em paralelo.
-            if (!_lotes.Reivindicar(protocolo)) return;
+            // CH-03: tambem retoma lote preso (processo morto), com a mesma condicao de ObterPendentes.
+            if (!_lotes.Reivindicar(protocolo, _minutosPreso, _horasIdadeMaxima)) return;
 
             DateTime inicio = DateTime.Now;
             string xml = _lotes.ObterXml(protocolo);
@@ -85,8 +114,14 @@ namespace NotaCarioca.Servicos
             HashSet<DateTime> competencias = new HashSet<DateTime>();
             using (OracleConnection conn = OracleHelper.AbrirConexao())
             {
+                DateTime ultimoBatimento = DateTime.UtcNow;
                 foreach (RpsLote rps in lote.Rps)
                 {
+                    if (DateTime.UtcNow - ultimoBatimento >= IntervaloBatimento)
+                    {
+                        _lotes.RegistrarBatimento(protocolo);
+                        ultimoBatimento = DateTime.UtcNow;
+                    }
                     ResultadoRps res = ProcessarRps(conn, rps, prestadorId, regime, protocolo, itens, rpsDesteProcessamento);
                     if (res.Sucesso) competencias.Add(Competencia.PrimeiroDia(rps.DataEmissao));
                     resultados.Add(res);
@@ -99,21 +134,24 @@ namespace NotaCarioca.Servicos
                 _guias.Recalcular(prestadorId, comp);
             }
 
-            string erros = "";
+            // CH-03: era "erros += ..." - cada RPS recusado copiava a string inteira acumulada (custo
+            // quadratico: 50 mil recusados = 530 GB alocados no Large Object Heap).
+            StringBuilder erros = new StringBuilder();
             int qtdErros = 0;
             for (int i = 0; i < resultados.Count; i++)
             {
                 ResultadoRps r = resultados[i];
                 if (!r.Sucesso)
                 {
-                    erros += XmlNfseBuilder.MensagemRps(r);
+                    erros.Append(XmlNfseBuilder.MensagemRps(r));
                     qtdErros++;
                 }
             }
 
             if (qtdErros > 0)
             {
-                _lotes.SalvarErros(protocolo, "<ListaMensagemRetorno>" + erros + "</ListaMensagemRetorno>");
+                erros.Insert(0, "<ListaMensagemRetorno>").Append("</ListaMensagemRetorno>");
+                _lotes.SalvarErros(protocolo, erros.ToString());
                 _lotes.AtualizarSituacao(protocolo, 3);
             }
             else

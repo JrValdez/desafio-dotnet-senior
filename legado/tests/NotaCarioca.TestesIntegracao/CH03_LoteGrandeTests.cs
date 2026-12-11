@@ -107,5 +107,58 @@ namespace NotaCarioca.TestesIntegracao
             Assert.AreEqual(2, Situacao(protocolo));
             Assert.AreEqual(0, c.ContarNfse());
         }
+
+        // Protecao: lote parado mas com batimento recente (processo vivo e lento, ex.: lote grande
+        // em outro servidor) nao e roubado, mesmo recebido ha mais de 10 min.
+        [TestMethod]
+        public void LoteComBatimentoRecente_NaoERoubado()
+        {
+            Cenario c = Cenario.NovoPrestador();
+            string protocolo = c.Enviar(Cenario.Rps(1, 3));
+            OracleHelper.ExecuteNonQuery(
+                "UPDATE LOTES_RPS SET SITUACAO = 2, DT_RECEBIMENTO = SYSDATE - 30/1440, DT_ATUALIZACAO = SYSDATE - 1/1440 " +
+                " WHERE PROTOCOLO = :p", OracleHelper.P("p", protocolo));
+
+            new ProcessadorLoteRps().ProcessarPendentes();
+
+            Assert.AreEqual(2, Situacao(protocolo));
+            Assert.AreEqual(0, c.ContarNfse());
+        }
+
+        // Decisao: lote recebido ha mais de 24 h nao e retomado sozinho (ex.: lotes presos ha meses
+        // antes da correcao, ou lote que derruba o processo toda vez) -> relatorio do plantao.
+        [TestMethod]
+        public void LotePresoRecebidoHaMaisDe24h_NaoERetomado()
+        {
+            Cenario c = Cenario.NovoPrestador();
+            string protocolo = c.Enviar(Cenario.Rps(1, 3));
+            OracleHelper.ExecuteNonQuery(
+                "UPDATE LOTES_RPS SET SITUACAO = 2, DT_RECEBIMENTO = SYSDATE - 2 WHERE PROTOCOLO = :p",
+                OracleHelper.P("p", protocolo));
+
+            new ProcessadorLoteRps().ProcessarPendentes();
+
+            Assert.AreEqual(2, Situacao(protocolo));
+            Assert.AreEqual(0, c.ContarNfse());
+        }
+
+        // Protecao: lote retomado (processo morto no meio) nao duplica as NFS-e ja geradas (CH-02).
+        [TestMethod]
+        public void LotePresoNoMeio_RetomadoSemDuplicarNotas()
+        {
+            Cenario c = Cenario.NovoPrestador();
+            string protocolo = c.Enviar(Cenario.Rps(1, 4));
+            new ProcessadorLoteRps().ProcessarPendentes();
+            // simula: o processo morreu depois de gerar as notas, antes de concluir o lote
+            OracleHelper.ExecuteNonQuery(
+                "UPDATE LOTES_RPS SET SITUACAO = 2, DT_PROCESSAMENTO = NULL, DT_ATUALIZACAO = SYSDATE - 15/1440 WHERE PROTOCOLO = :p",
+                OracleHelper.P("p", protocolo));
+
+            new ProcessadorLoteRps().ProcessarPendentes();
+
+            Assert.AreEqual(4, Situacao(protocolo));
+            Assert.AreEqual(4, c.ContarNfse(), "retomada nao pode gerar NFS-e em duplicidade");
+            Assert.AreEqual(0, c.RpsComMaisDeUmaNfse().Count);
+        }
     }
 }

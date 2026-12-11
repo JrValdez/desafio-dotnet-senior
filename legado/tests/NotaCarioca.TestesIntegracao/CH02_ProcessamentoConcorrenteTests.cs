@@ -32,8 +32,7 @@ namespace NotaCarioca.TestesIntegracao
 
         private static string Erros(string protocolo)
         {
-            DataRow l = Cenario.Lote(protocolo);
-            return l["ERROS"] == DBNull.Value ? "" : Convert.ToString(l["ERROS"]);
+            return new LoteRepositorio().ObterErros(protocolo) ?? "";
         }
 
         /// <summary>Executa ProcessarPendentes em N "ticks" simultaneos, como o Timer de 2 s faz quando um tick demora.</summary>

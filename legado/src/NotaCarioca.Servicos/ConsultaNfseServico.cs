@@ -191,8 +191,8 @@ namespace NotaCarioca.Servicos
             }
 
             string resposta = "<" + raizResp + "><ListaNfse>" + lista.ToString() + "</ListaNfse>";
-            if (situacao == 3 && lote["ERROS"] != DBNull.Value)
-                resposta += Convert.ToString(lote["ERROS"]);
+            if (situacao == 3)
+                resposta += _lotes.ObterErros(protocolo);   // CH-03: CLOB lido so aqui, via OracleClob
             resposta += "</" + raizResp + ">";
             return resposta;
         }
