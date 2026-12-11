@@ -91,7 +91,11 @@ namespace NotaCarioca.Servicos
 
             string docOriginal = Convert.ToString(r["TOMADOR_DOCUMENTO"]);
             string tag = docOriginal.Length > 11 ? "Cnpj" : "Cpf";
-            string docNumero = Convert.ToInt64(r["TOMADOR_DOCUMENTO"]).ToString();
+            // Numerico: sai sem zeros a esquerda (contrato atual, ex.: 1234567000195).
+            // CNPJ alfanumerico: sai como gravado (Convert.ToInt64 lancava FormatException).
+            string docNumero = ValidadorDocumento.EhNumerico(docOriginal)
+                ? Convert.ToInt64(docOriginal).ToString()
+                : Esc(docOriginal);
             sb.Append("<TomadorServico><IdentificacaoTomador><CpfCnpj>");
             sb.Append("<").Append(tag).Append(">").Append(docNumero).Append("</").Append(tag).Append(">");
             sb.Append("</CpfCnpj></IdentificacaoTomador>");

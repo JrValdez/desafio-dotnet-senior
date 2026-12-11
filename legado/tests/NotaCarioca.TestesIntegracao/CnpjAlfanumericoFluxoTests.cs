@@ -52,6 +52,22 @@ namespace NotaCarioca.TestesIntegracao
                 "lote deveria ser processado sem erros: " + c.ConsultarLote(protocolo));
             Assert.AreEqual(TomadorAlfa, Convert.ToString(OracleHelper.ExecuteScalar(
                 "SELECT TOMADOR_DOCUMENTO FROM NFSE WHERE PRESTADOR_ID = :p", OracleHelper.P("p", c.PrestadorId))));
+
+            // RPS (V005): documento na coluna texto; TOMADOR_CNPJ (NUMBER) fica nulo
+            Assert.AreEqual(TomadorAlfa + "|", Convert.ToString(OracleHelper.ExecuteScalar(
+                "SELECT TOMADOR_DOCUMENTO || '|' || TOMADOR_CNPJ FROM RPS WHERE PRESTADOR_ID = :p",
+                OracleHelper.P("p", c.PrestadorId))));
+        }
+
+        // Numerico: RPS continua com TOMADOR_CNPJ/TOMADOR_CPF preenchidos (quem le essas colunas nao muda)
+        [TestMethod]
+        public void TomadorNumerico_RpsContinuaComColunasNumericas()
+        {
+            Cenario c = EmitirParaTomador("01.234.567/0001-95");
+
+            Assert.AreEqual("01234567000195|1234567000195|", Convert.ToString(OracleHelper.ExecuteScalar(
+                "SELECT TOMADOR_DOCUMENTO || '|' || TOMADOR_CNPJ || '|' || TOMADOR_CPF FROM RPS WHERE PRESTADOR_ID = :p",
+                OracleHelper.P("p", c.PrestadorId))));
         }
 
         // Consultas devolvem o documento alfanumerico como gravado (sem quebrar a montagem do XML).
