@@ -150,6 +150,49 @@ namespace NotaCarioca.TestesIntegracao
         }
 
         // ------------------------------------------------------------------------------------
+        // Causa 6: lote interrompido volta para a fila. Quando ProcessarLote lanca excecao (ex.: o
+        // ORA-00001 da guia acima), o lote volta para SITUACAO 1 e e reprocessado do zero; os RPS
+        // que ja viraram NFS-e na primeira passada agora "ja existem" e o retorno acusa E060 para
+        // notas que sao do proprio lote.
+        // ------------------------------------------------------------------------------------
+        [TestMethod]
+        public void LoteReprocessadoAposInterrupcao_RetornoNaoAcusaE060DosRpsDoProprioLote()
+        {
+            Cenario c = Cenario.NovoPrestador();
+            string lote = c.Enviar(Cenario.Rps(1, 5));
+            new ProcessadorLoteRps().ProcessarPendentes();
+            Assert.AreEqual(5, c.ContarNfse());
+
+            // simula a interrupcao: e exatamente o que o catch de ProcessarPendentes faz
+            new LoteRepositorio().AtualizarSituacao(lote, 1);
+            new ProcessadorLoteRps().ProcessarPendentes();
+
+            Assert.AreEqual("", Erros(lote), "Reprocessamento acusou erro em RPS do proprio lote");
+            Assert.AreEqual(4, Convert.ToInt32(Cenario.Lote(lote)["SITUACAO"]));
+            Assert.AreEqual(5, XDocument.Parse(c.ConsultarLote(lote)).Descendants("CompNfse").Count());
+            AssertNumeracaoSemLacunas(c, 5);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Contrato: um lote que traz o MESMO RPS duas vezes continua recebendo E060 na repeticao.
+        // ------------------------------------------------------------------------------------
+        [TestMethod]
+        public void RpsRepetidoDentroDoMesmoLote_SegundaOcorrenciaE060()
+        {
+            Cenario c = Cenario.NovoPrestador();
+            List<RpsTeste> rps = Cenario.Rps(1, 3);
+            rps.Add(new RpsTeste { Numero = 2 });
+            string lote = c.Enviar(rps);
+            new ProcessadorLoteRps().ProcessarPendentes();
+
+            List<XElement> msgs = XDocument.Parse(Erros(lote)).Descendants("MensagemRetorno").ToList();
+            Assert.AreEqual(1, msgs.Count);
+            Assert.AreEqual("E060", msgs[0].Element("Codigo").Value);
+            Assert.AreEqual("2", msgs[0].Descendants("Numero").First().Value);
+            AssertNumeracaoSemLacunas(c, 3);
+        }
+
+        // ------------------------------------------------------------------------------------
         // Contrato que precisa continuar valendo: reenvio de RPS com serie -> E060 por RPS,
         // sem nova nota, e o lote fica com SITUACAO 3 (processado com erro).
         // ------------------------------------------------------------------------------------
