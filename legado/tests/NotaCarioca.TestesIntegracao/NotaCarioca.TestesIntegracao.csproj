@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Testes de integracao contra Oracle de verdade (Testcontainers + gvenzl/oracle-free).
+    So net8.0: o container Oracle e Linux e nao roda em runner Windows. O codigo testado
+    (Dominio/Dados/Servicos) e o mesmo que compila em net48.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>NotaCarioca.TestesIntegracao</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="MSTest.TestAdapter" Version="3.6.4" />
+    <PackageReference Include="MSTest.TestFramework" Version="3.6.4" />
+    <PackageReference Include="Testcontainers" Version="4.17.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NotaCarioca.Dominio\NotaCarioca.Dominio.vbproj" />
+    <ProjectReference Include="..\..\src\NotaCarioca.Dados\NotaCarioca.Dados.csproj" />
+    <ProjectReference Include="..\..\src\NotaCarioca.Servicos\NotaCarioca.Servicos.csproj" />
+  </ItemGroup>
+</Project>
