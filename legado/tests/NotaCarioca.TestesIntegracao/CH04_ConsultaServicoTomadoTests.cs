@@ -75,8 +75,23 @@ namespace NotaCarioca.TestesIntegracao
 
         // ---------- testes ----------
 
+        // Estatisticas de volume de producao na NFSE (o banco de teste tem centenas de notas, e
+        // nele ler a tabela inteira E mais barato: o otimizador acerta em nao usar o indice).
+        // Tecnica de DBA para reproduzir o plano de producao numa base pequena.
+        private const string EstatisticasDeProducao =
+            "BEGIN " +
+            " DBMS_STATS.SET_TABLE_STATS(USER, 'NFSE', numrows => 300000000, numblks => 24000000, avgrlen => 300, no_invalidate => FALSE); " +
+            " DBMS_STATS.SET_COLUMN_STATS(USER, 'NFSE', 'TOMADOR_DOCUMENTO', distcnt => 20000000, density => 1/20000000, nullcnt => 0, no_invalidate => FALSE); " +
+            " DBMS_STATS.SET_INDEX_STATS(USER, 'IX_NFSE_TOMADOR_DT', numrows => 300000000, numlblks => 1500000, numdist => 280000000, " +
+            "                            clstfct => 250000000, indlevel => 3, no_invalidate => FALSE); " +
+            "END;";
+
+        private const string EstatisticasReais =
+            "BEGIN DBMS_STATS.GATHER_TABLE_STATS(USER, 'NFSE', cascade => TRUE, no_invalidate => FALSE); END;";
+
         // A consulta precisa usar o indice IX_NFSE_TOMADOR_DT (TOMADOR_DOCUMENTO, DT_EMISSAO).
-        // Plano REAL do cursor executado pela aplicacao (DBMS_XPLAN.DISPLAY_CURSOR).
+        // Plano REAL do cursor executado pela aplicacao (DBMS_XPLAN.DISPLAY_CURSOR), com as
+        // estatisticas de uma NFSE de producao (300 milhoes de notas).
         [TestMethod]
         public void ConsultaPorTomador_UsaOIndiceDoTomadorSemConverterAColuna()
         {
@@ -85,7 +100,21 @@ namespace NotaCarioca.TestesIntegracao
 
             string tomador = CnpjNovo();
             EmitirParaTomador(tomador, 3);
-            Assert.AreEqual(3, QuantidadeDeNotas(Consultar(tomador)));
+
+            OracleHelper.ExecuteNonQuery(EstatisticasDeProducao);
+            try
+            {
+                Assert.AreEqual(3, QuantidadeDeNotas(Consultar(tomador)));
+                ConferirPlano();
+            }
+            finally
+            {
+                OracleHelper.ExecuteNonQuery(EstatisticasReais);
+            }
+        }
+
+        private static void ConferirPlano()
+        {
 
             DataTable cursor = OracleHelper.ExecuteDataTable(
                 "SELECT SQL_ID, CHILD_NUMBER FROM V$SQL " +
