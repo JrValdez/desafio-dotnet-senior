@@ -1,0 +1,4 @@
+# scripts executados dentro de containers Linux precisam de LF
+*.sh   text eol=lf
+justfile text eol=lf
+*.sql  text eol=lf
