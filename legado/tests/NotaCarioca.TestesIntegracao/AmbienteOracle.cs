@@ -27,6 +27,9 @@ namespace NotaCarioca.TestesIntegracao
 
         public static string RaizRepositorio { get; private set; }
 
+        /// <summary>O usuario da aplicacao pode ler V$SQL (so no container de teste).</summary>
+        public static bool PlanoDeExecucaoDisponivel { get; private set; }
+
         [AssemblyInitialize]
         public static async Task Iniciar(TestContext contexto)
         {
@@ -58,6 +61,12 @@ namespace NotaCarioca.TestesIntegracao
             {
                 await _oracle.StartAsync(limite.Token);
             }
+
+            // CH-04: so no container de teste - o usuario da aplicacao le o plano de execucao REAL
+            // (V$SQL / DBMS_XPLAN.DISPLAY_CURSOR) para provar o uso do indice. Nao vai para db/init.sh.
+            await _oracle.ExecAsync(new[] { "bash", "-c",
+                "printf 'ALTER SESSION SET CONTAINER = FREEPDB1;\\nGRANT SELECT_CATALOG_ROLE TO NFSE_OWNER;\\nEXIT\\n' | sqlplus -s / as sysdba" });
+            PlanoDeExecucaoDisponivel = true;
 
             OracleHelper.ConnectionString = string.Format(
                 "User Id=NFSE_OWNER;Password={0};Data Source={1}:{2}/FREEPDB1;Min Pool Size=2;Connection Timeout=30",
