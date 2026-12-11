@@ -12,7 +12,9 @@ namespace NotaCarioca.Servicos
 {
     public class ProcessadorLoteRps
     {
-        private static List<ResultadoRps> _resultados = new List<ResultadoRps>();
+        // Constraint unica do RPS (db/migrations/V001): violacao = RPS ja informado por outro lote
+        // gravado ao mesmo tempo.
+        private const string ConstraintRpsUnico = "UK_RPS_PREST_SERIE_NUM";
 
         private LoteRepositorio _lotes = new LoteRepositorio();
         private RpsRepositorio _rps = new RpsRepositorio();
@@ -52,9 +54,12 @@ namespace NotaCarioca.Servicos
 
         private void ProcessarLote(string protocolo)
         {
+            // CH-02: antes, o lote so passava para 2 depois de ler o XML; outro tick que lesse a
+            // lista de pendentes nessa janela processava o mesmo lote em paralelo.
+            if (!_lotes.Reivindicar(protocolo)) return;
+
             DateTime inicio = DateTime.Now;
             string xml = _lotes.ObterXml(protocolo);
-            _lotes.AtualizarSituacao(protocolo, 2);
 
             XmlDocument doc = new XmlDocument();
             doc.LoadXml(xml);
@@ -66,7 +71,10 @@ namespace NotaCarioca.Servicos
 
             Console.WriteLine("[{0:HH:mm:ss}] processando lote {1} ({2} RPS)", DateTime.Now, protocolo, lote.Rps.Count);
 
-            _resultados.Clear();
+            // CH-02: era uma lista static compartilhada por todos os lotes (com Clear() no inicio de
+            // cada um): um lote apagava/misturava o retorno do outro.
+            List<ResultadoRps> resultados = new List<ResultadoRps>();
+            HashSet<string> rpsDesteProcessamento = new HashSet<string>();
 
             Dictionary<string, decimal> itens = new Dictionary<string, decimal>();
             foreach (DataRow r in _contribuintes.ListarItensServico().Rows)
@@ -79,9 +87,9 @@ namespace NotaCarioca.Servicos
             {
                 foreach (RpsLote rps in lote.Rps)
                 {
-                    ResultadoRps res = ProcessarRps(conn, rps, prestadorId, regime, protocolo, itens);
+                    ResultadoRps res = ProcessarRps(conn, rps, prestadorId, regime, protocolo, itens, rpsDesteProcessamento);
                     if (res.Sucesso) competencias.Add(Competencia.PrimeiroDia(rps.DataEmissao));
-                    _resultados.Add(res);
+                    resultados.Add(res);
                 }
             }
 
@@ -93,9 +101,9 @@ namespace NotaCarioca.Servicos
 
             string erros = "";
             int qtdErros = 0;
-            for (int i = 0; i < _resultados.Count; i++)
+            for (int i = 0; i < resultados.Count; i++)
             {
-                ResultadoRps r = _resultados[i];
+                ResultadoRps r = resultados[i];
                 if (!r.Sucesso)
                 {
                     erros += XmlNfseBuilder.MensagemRps(r);
@@ -110,13 +118,16 @@ namespace NotaCarioca.Servicos
             }
             else
             {
+                // reprocessamento sem erros nao pode carregar os erros de uma passada anterior
+                _lotes.SalvarErros(protocolo, null);
                 _lotes.AtualizarSituacao(protocolo, 4);
             }
             Console.WriteLine("[{0:HH:mm:ss}] lote {1} concluido em {2:0.0}s: {3} resultados, {4} com erro",
-                DateTime.Now, protocolo, (DateTime.Now - inicio).TotalSeconds, _resultados.Count, qtdErros);
+                DateTime.Now, protocolo, (DateTime.Now - inicio).TotalSeconds, resultados.Count, qtdErros);
         }
 
-        private ResultadoRps ProcessarRps(OracleConnection conn, RpsLote rps, long prestadorId, string regime, string protocolo, Dictionary<string, decimal> itens)
+        private ResultadoRps ProcessarRps(OracleConnection conn, RpsLote rps, long prestadorId, string regime, string protocolo,
+                                          Dictionary<string, decimal> itens, HashSet<string> rpsDesteProcessamento)
         {
             ResultadoRps res = NovoResultado(rps);
 
@@ -127,11 +138,29 @@ namespace NotaCarioca.Servicos
             if (rps.ValorServicos <= 0 || rps.ValorDeducoes < 0 || rps.ValorDeducoes > rps.ValorServicos)
                 return Erro(res, CodigosRetorno.E062);
 
+            // o mesmo RPS repetido dentro do lote continua E060 na repeticao (contrato atual)
+            bool primeiraOcorrencia = rpsDesteProcessamento.Add((rps.Serie ?? "") + "|" + rps.Numero);
+
             try
             {
                 using (OracleTransaction tx = conn.BeginTransaction())
                 {
-                    if (!_rps.Existe(conn, tx, prestadorId, rps.Serie, rps.Numero))
+                    string protocoloExistente;
+                    long nfseExistente;
+                    if (_rps.Localizar(conn, tx, prestadorId, rps.Serie, rps.Numero, out protocoloExistente, out nfseExistente))
+                    {
+                        tx.Rollback();
+                        // CH-02: lote interrompido e reprocessado. O RPS ja virou NFS-e numa passada
+                        // anterior DESTE lote: e sucesso, nao "RPS ja informado".
+                        if (primeiraOcorrencia && protocoloExistente == protocolo && nfseExistente > 0)
+                        {
+                            res.Sucesso = true;
+                            res.NfseNumero = nfseExistente;
+                            return res;
+                        }
+                        return Erro(res, CodigosRetorno.E060);
+                    }
+                    else
                     {
                         long rpsId = _rps.Inserir(conn, tx, prestadorId, rps.Numero, rps.Serie, rps.Tipo, rps.DataEmissao,
                                                   protocolo, rps.TomadorDocumento, rps.TomadorRazaoSocial);
@@ -152,12 +181,12 @@ namespace NotaCarioca.Servicos
                         res.Sucesso = true;
                         res.NfseNumero = numero;
                     }
-                    else
-                    {
-                        tx.Rollback();
-                        return Erro(res, CodigosRetorno.E060);
-                    }
                 }
+            }
+            catch (OracleException ex) when (ex.Number == 1 && ex.Message.Contains(ConstraintRpsUnico))
+            {
+                // outro lote gravou o mesmo RPS entre a consulta acima e o INSERT: o banco e o arbitro
+                return Erro(res, CodigosRetorno.E060);
             }
             catch (OracleException ex)
             {

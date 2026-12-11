@@ -61,6 +61,17 @@ namespace NotaCarioca.Dados
                 OracleHelper.P("prot", protocolo));
         }
 
+        // Passa o lote de 1 (nao processado) para 2 (em processamento) de forma atomica.
+        // So quem conseguir a troca processa o lote: dois ticks do agendador, dois processos do
+        // pool (web garden) ou dois servidores nunca processam o mesmo lote ao mesmo tempo (CH-02).
+        public bool Reivindicar(string protocolo)
+        {
+            int linhas = OracleHelper.ExecuteNonQuery(
+                "UPDATE LOTES_RPS SET SITUACAO = 2 WHERE PROTOCOLO = :prot AND SITUACAO = 1",
+                OracleHelper.P("prot", protocolo));
+            return linhas == 1;
+        }
+
         public void AtualizarSituacao(string protocolo, int situacao)
         {
             string sql = "UPDATE LOTES_RPS SET SITUACAO = :sit WHERE PROTOCOLO = :prot";

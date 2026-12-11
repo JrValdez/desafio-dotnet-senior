@@ -9,12 +9,33 @@ namespace NotaCarioca.Dados
     {
         public bool Existe(OracleConnection conn, OracleTransaction tx, long prestadorId, string serie, long numero)
         {
-            string sql = "SELECT COUNT(*) FROM RPS WHERE PRESTADOR_ID = :prest AND SERIE = :serie AND NUMERO = :num";
-            object o = OracleHelper.ExecuteScalar(conn, tx, sql,
-                OracleHelper.P("prest", prestadorId),
-                OracleHelper.P("serie", serie),
-                OracleHelper.P("num", numero));
-            return Convert.ToInt32(o) > 0;
+            string protocolo;
+            long nfseNumero;
+            return Localizar(conn, tx, prestadorId, serie, numero, out protocolo, out nfseNumero);
+        }
+
+        // Procura o RPS (prestador + serie + numero) ja gravado; devolve o protocolo do lote que o
+        // trouxe e o numero da NFS-e gerada (0 se nao houver).
+        // Serie vazia e gravada como NULL pelo Oracle: "SERIE = :serie" nunca casa com NULL (CH-02),
+        // por isso o filtro muda conforme a serie, mantendo o acesso pelo indice
+        // (PRESTADOR_ID, SERIE, NUMERO) nos dois casos.
+        public bool Localizar(OracleConnection conn, OracleTransaction tx, long prestadorId, string serie, long numero,
+                              out string protocolo, out long nfseNumero)
+        {
+            protocolo = null;
+            nfseNumero = 0;
+            bool semSerie = string.IsNullOrEmpty(serie);
+            string sql = "SELECT r.PROTOCOLO, n.NUMERO AS NFSE_NUMERO FROM RPS r LEFT JOIN NFSE n ON n.ID = r.NFSE_ID " +
+                         "WHERE r.PRESTADOR_ID = :prest AND r.NUMERO = :num AND " +
+                         (semSerie ? "r.SERIE IS NULL" : "r.SERIE = :serie");
+            DataTable dt = semSerie
+                ? OracleHelper.ExecuteDataTable(conn, tx, sql, OracleHelper.P("prest", prestadorId), OracleHelper.P("num", numero))
+                : OracleHelper.ExecuteDataTable(conn, tx, sql, OracleHelper.P("prest", prestadorId), OracleHelper.P("num", numero),
+                                                OracleHelper.P("serie", serie));
+            if (dt.Rows.Count == 0) return false;
+            protocolo = Convert.ToString(dt.Rows[0]["PROTOCOLO"]);
+            nfseNumero = OracleHelper.ToLong(dt.Rows[0]["NFSE_NUMERO"]);
+            return true;
         }
 
         public long Inserir(OracleConnection conn, OracleTransaction tx, long prestadorId, long numero, string serie, int tipo,
