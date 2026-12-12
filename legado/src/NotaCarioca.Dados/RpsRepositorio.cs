@@ -41,8 +41,6 @@ namespace NotaCarioca.Dados
         public long Inserir(OracleConnection conn, OracleTransaction tx, long prestadorId, long numero, string serie, int tipo,
                             DateTime dtEmissao, string protocolo, string tomadorDoc, string tomadorRazao)
         {
-            long id = Convert.ToInt64(OracleHelper.ExecuteScalar(conn, tx, "SELECT SEQ_RPS.NEXTVAL FROM DUAL"));
-
             // CNPJ alfanumerico: TOMADOR_DOCUMENTO (texto) para todos; TOMADOR_CNPJ/CPF (NUMBER)
             // continuam preenchidos so para documentos numericos.
             string documento = ValidadorDocumento.Normalizar(tomadorDoc);
@@ -58,9 +56,14 @@ namespace NotaCarioca.Dados
 
             string sql = "INSERT INTO RPS (ID, PRESTADOR_ID, NUMERO, SERIE, TIPO, DT_EMISSAO, PROTOCOLO, " +
                          "TOMADOR_CNPJ, TOMADOR_CPF, TOMADOR_DOCUMENTO, TOMADOR_RAZAO) " +
-                         "VALUES (:id, :prest, :num, :serie, :tipo, :dt, :prot, :cnpj, :cpf, :doc, :razao)";
+                         "VALUES (SEQ_RPS.NEXTVAL, :prest, :num, :serie, :tipo, :dt, :prot, :cnpj, :cpf, :doc, :razao) " +
+                         "RETURNING ID INTO :id";
+            // ID gerado no proprio INSERT (RETURNING): uma ida e volta ao banco a menos por RPS
+            // do que o antigo "SELECT SEQ_RPS.NEXTVAL FROM DUAL" antes do INSERT.
+            OracleParameter oId = new OracleParameter("id", OracleDbType.Int64);
+            oId.Direction = ParameterDirection.Output;
             OracleHelper.ExecuteNonQuery(conn, tx, sql,
-                OracleHelper.P("id", id),
+                oId,
                 OracleHelper.P("prest", prestadorId),
                 OracleHelper.P("num", numero),
                 OracleHelper.P("serie", serie),
@@ -71,7 +74,7 @@ namespace NotaCarioca.Dados
                 OracleHelper.P("cpf", OracleDbType.Int64, cpf),
                 OracleHelper.P("doc", OracleDbType.Varchar2, documento.Length == 0 ? (object)DBNull.Value : documento),
                 OracleHelper.P("razao", tomadorRazao));
-            return id;
+            return Convert.ToInt64(oId.Value.ToString());
         }
     }
 }

@@ -45,7 +45,7 @@ O container de teste sobe um Oracle limpo e aplica `db/01..05` + `db/migrations`
 - job Linux: build `net48` + `net8.0` e a suíte completa, com integração contra Oracle;
 - job Windows: suíte unitária em **.NET Framework 4.8 de verdade**, o runtime de produção.
 
-**Hoje:** 47 testes unitários (1 ignorado) e 45 de integração, todos passando.
+**Hoje:** 47 testes unitários (1 ignorado) e 46 de integração, todos passando. Um deles, `Medicao_ProcessamentoLoteTests`, é uma medição: imprime o custo por RPS do processamento de lote (tempo, idas e voltas, commits), sem assert de tempo.
 
 ## Como ler o histórico: commits vermelhos de propósito
 
@@ -117,7 +117,7 @@ Cada documento de chamado traz também o **impacto nos dados já gravados** (rel
 
 ## O que eu faria com mais tempo
 
-1. **Script único de medições** (`tools/medir.sh`): rodar as medições do CH-03 (memória e tempo) e do CH-04 (buffers do plano) no commit vermelho e no verde e imprimir a tabela antes/depois. Hoje cada medição é reproduzível pelos testes e comandos descritos nos documentos, mas não num único comando.
+1. **Script único de medições** (`tools/medir.sh`): rodar as medições do CH-03 (memória e tempo) e do CH-04 (buffers do plano) no commit vermelho e no verde e imprimir a tabela antes/depois. Hoje cada medição é reproduzível pelos testes e comandos descritos nos documentos (o custo por RPS do lote já tem teste próprio, ver `CH-02.md`, seção Desempenho), mas não num único comando.
 2. **Levar à área fiscal** os itens 1 e 2 de `OUTROS-PROBLEMAS.md` (guia complementar ou recusa; janela de datas do RPS) e implementar a decisão.
 3. **Observabilidade:** métricas por código de retorno (`E020`, `E060`, `E999`) e por prestador, duração e memória por lote e lotes em `SITUACAO = 2`. Os relatórios de `db/relatorios/` viram alertas agendados.
 4. **Streaming do lote** (CH-03) e **SQL Plan Baseline** para as consultas críticas (CH-04).
